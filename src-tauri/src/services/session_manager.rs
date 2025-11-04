@@ -548,6 +548,33 @@ impl SessionManager {
             log::warn!("Failed to configure git safe.directory (continuing anyway): {e}");
         }
 
+        // Step 5c: Configure git user identity from host
+        log::info!("Configuring git user identity for session {session_id}");
+        match self.docker.detect_local_git_user().await {
+            Ok((name, email)) => {
+                if let Err(e) = self
+                    .docker
+                    .configure_git_user(&container_id, &name, &email)
+                    .await
+                {
+                    log::warn!("Failed to configure git user identity in container (continuing anyway): {e}");
+                    log::warn!("Claude Code commits may fail without git identity. Configure git on your host:");
+                    log::warn!("  git config --global user.name \"Your Name\"");
+                    log::warn!("  git config --global user.email \"you@example.com\"");
+                } else {
+                    log::info!("Git user identity configured successfully: {name} <{email}>");
+                }
+            }
+            Err(e) => {
+                log::warn!("Could not detect git user identity from host: {e}");
+                log::warn!("Session will be created but Claude Code commits may fail");
+                log::warn!("To fix, configure git on your host:");
+                log::warn!("  git config --global user.name \"Your Name\"");
+                log::warn!("  git config --global user.email \"you@example.com\"");
+                log::warn!("Then create a new session.");
+            }
+        }
+
         // Step 5b: Reset repository to committed state only
         log::info!("Resetting repository to committed state for session {session_id}");
         self.docker
@@ -875,6 +902,26 @@ impl SessionManager {
         {
             log::warn!("Failed to configure git safe.directory (continuing anyway): {e}");
             // This is not critical - git commands will just show ownership warnings
+        }
+
+        // Step 3.7: Configure git user identity from host
+        log::info!("Configuring git user identity for session {}", session.id);
+        match self.docker.detect_local_git_user().await {
+            Ok((name, email)) => {
+                if let Err(e) = self
+                    .docker
+                    .configure_git_user(&container_id, &name, &email)
+                    .await
+                {
+                    log::warn!("Failed to configure git user identity in container (continuing anyway): {e}");
+                } else {
+                    log::info!("Git user identity configured successfully: {name} <{email}>");
+                }
+            }
+            Err(e) => {
+                log::warn!("Could not detect git user identity from host: {e}");
+                log::warn!("Session will be created but Claude Code commits may fail");
+            }
         }
 
         // Step 4: Update database with container info and set status to "ready"
