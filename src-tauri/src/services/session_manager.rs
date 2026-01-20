@@ -395,14 +395,14 @@ impl SessionManager {
         log::info!("Step 1 COMPLETE: Repository copied to {session_repo_path}");
         log::info!("Step 2: Creating container...");
 
-        // Emit progress: Creating container
+        // Emit progress: Creating container (this includes pulling the image if needed)
         log::info!("EMITTING EVENT: session-progress (creating) for session {session_id}");
         let _ = app_handle.emit(
             "session-progress",
             json!({
                 "session_id": session_id,
                 "status": "creating",
-                "message": "Creating container...",
+                "message": "Preparing Docker image and creating container...",
                 "step": 2,
                 "total_steps": TOTAL_STEPS,
             }),
@@ -756,7 +756,7 @@ impl SessionManager {
             json!({
                 "session_id": &session.id,
                 "status": "creating",
-                "message": "Creating container...",
+                "message": "Preparing Docker image and creating container...",
                 "step": 2,
                 "total_steps": TOTAL_STEPS,
             }),

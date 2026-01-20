@@ -4,9 +4,13 @@ use bollard::container::{
     StartContainerOptions, StopContainerOptions,
 };
 use bollard::exec::{CreateExecOptions, StartExecResults};
+use bollard::image::CreateImageOptions;
 use bollard::models::HostConfig;
 use bollard::Docker;
 use futures_util::stream::StreamExt;
+
+/// Default Docker image for Claude Code sessions
+pub const DEFAULT_IMAGE: &str = "opslane/claude-session:latest";
 
 /// Container workspace path where repositories are mounted
 pub const WORKSPACE_PATH: &str = "/workspace/repo";
@@ -45,6 +49,76 @@ impl DockerService {
             .await
             .map_err(|e| anyhow!("Docker daemon not available: {e}"))?;
         Ok(true)
+    }
+
+    /// Check if a Docker image exists locally
+    pub async fn image_exists(&self, image: &str) -> Result<bool> {
+        match self.client.inspect_image(image).await {
+            Ok(_) => Ok(true),
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => Ok(false),
+            Err(e) => Err(anyhow!("Failed to check image existence: {e}")),
+        }
+    }
+
+    /// Ensure a Docker image exists locally, pulling it if necessary
+    ///
+    /// # Arguments
+    /// * `image` - Image name with optional tag (e.g., "opslane/claude-session:latest")
+    ///
+    /// # Returns
+    /// Ok(()) if the image exists or was successfully pulled
+    ///
+    /// # Errors
+    /// Returns error if the image cannot be pulled
+    pub async fn ensure_image_exists(&self, image: &str) -> Result<()> {
+        // Check if image already exists locally
+        if self.image_exists(image).await? {
+            log::info!("Docker image {image} already exists locally");
+            return Ok(());
+        }
+
+        log::info!("Docker image {image} not found locally, pulling from registry...");
+
+        // Parse image name and tag
+        let (image_name, tag) = if let Some((name, tag)) = image.rsplit_once(':') {
+            (name.to_string(), tag.to_string())
+        } else {
+            (image.to_string(), "latest".to_string())
+        };
+
+        let options = CreateImageOptions {
+            from_image: image_name.clone(),
+            tag: tag.clone(),
+            ..Default::default()
+        };
+
+        // Pull the image and wait for completion
+        let mut stream = self.client.create_image(Some(options), None, None);
+
+        while let Some(result) = stream.next().await {
+            match result {
+                Ok(info) => {
+                    // Log progress if available
+                    if let Some(status) = info.status {
+                        if let Some(progress) = info.progress {
+                            log::debug!("Pulling {image}: {status} - {progress}");
+                        } else {
+                            log::debug!("Pulling {image}: {status}");
+                        }
+                    }
+                }
+                Err(e) => {
+                    return Err(anyhow!(
+                        "Failed to pull Docker image {image}: {e}. Please ensure the image exists in the registry or build it locally with: docker build -t {image} ."
+                    ));
+                }
+            }
+        }
+
+        log::info!("Successfully pulled Docker image {image}");
+        Ok(())
     }
 
     /// Create a container for a Claude Code session
@@ -98,6 +172,9 @@ impl DockerService {
         let nano_cpus = (cpu_limit * 1_000_000_000.0) as i64;
         let memory_bytes = memory_limit_mb * 1024 * 1024;
 
+        // Ensure the Docker image is available (pull if necessary)
+        self.ensure_image_exists(DEFAULT_IMAGE).await?;
+
         // Get host .claude directory
         let home_dir = std::env::var("HOME")
             .or_else(|_| std::env::var("USERPROFILE")) // Windows fallback
@@ -133,7 +210,7 @@ impl DockerService {
         };
 
         let config = Config {
-            image: Some("opslane/claude-session:latest"),
+            image: Some(DEFAULT_IMAGE),
             working_dir: Some(WORKSPACE_PATH),
             host_config: Some(host_config),
             // Keep container running (using literal to prevent command injection)
@@ -154,7 +231,7 @@ impl DockerService {
 
         let container_id = response.id;
         log::info!(
-            "Created container {container_id} (name: {container_name}, cpu: {cpu_limit}, memory: {memory_limit_mb}MB, image: opslane/claude-session:latest)"
+            "Created container {container_id} (name: {container_name}, cpu: {cpu_limit}, memory: {memory_limit_mb}MB, image: {DEFAULT_IMAGE})"
         );
 
         Ok(container_id)
