@@ -89,8 +89,8 @@ impl DockerService {
         };
 
         let options = CreateImageOptions {
-            from_image: image_name.clone(),
-            tag: tag.clone(),
+            from_image: image_name,
+            tag: tag,
             ..Default::default()
         };
 
